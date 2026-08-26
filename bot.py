@@ -11,7 +11,7 @@ from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command
 from aiogram.types import ChatMemberUpdated, Message
 
-from profile import (
+from config import (
     BOT_NAME,
     DESCRIPTION,
     TAGS_PER_MESSAGE,
