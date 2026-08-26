@@ -5,6 +5,7 @@ import os
 import re
 from collections import defaultdict
 
+from aiohttp import web
 from dotenv import load_dotenv
 
 from aiogram import Bot, Dispatcher, F
@@ -23,13 +24,18 @@ from config import (
 )
 
 
+# ==================================================
+# CONFIGURATION
+# ==================================================
+
 load_dotenv()
 
 TOKEN = os.getenv("BOT_TOKEN")
+PORT = int(os.getenv("PORT", "10000"))
 
 if not TOKEN:
     raise RuntimeError(
-        "BOT_TOKEN missing. Put BOT_TOKEN=your_token in .env"
+        "BOT_TOKEN is missing. Add it in Render Environment Variables."
     )
 
 
@@ -43,19 +49,25 @@ bot = Bot(TOKEN)
 dp = Dispatcher()
 
 
-# chat_id -> {user_id: user_information}
+# ==================================================
+# IN-MEMORY MEMBER STORAGE
+# ==================================================
+
+# chat_id -> {user_id: user_data}
 members = defaultdict(dict)
 
 
-# --------------------------------------------------
-# MEMBER TRACKING
-# --------------------------------------------------
+# ==================================================
+# MEMBER MANAGEMENT
+# ==================================================
 
 def save_user(chat_id, user):
+    """Save genuine human users only."""
+
     if not user:
         return
 
-    # Ignore bots completely.
+    # Never store bots.
     if user.is_bot:
         return
 
@@ -67,12 +79,14 @@ def save_user(chat_id, user):
 
 
 def remove_user(chat_id, user_id):
+    """Remove a member who left or was kicked."""
+
     members[chat_id].pop(user_id, None)
 
 
-# --------------------------------------------------
-# CLICKABLE TELEGRAM MENTION
-# --------------------------------------------------
+# ==================================================
+# TELEGRAM CLICKABLE MENTION
+# ==================================================
 
 def mention(user):
     name = html.escape(
@@ -86,9 +100,9 @@ def mention(user):
     )
 
 
-# --------------------------------------------------
-# SPLIT INTO 20-MEMBER BATCHES
-# --------------------------------------------------
+# ==================================================
+# CREATE 20-MEMBER BATCHES
+# ==================================================
 
 def make_batches(items):
     return [
@@ -101,9 +115,9 @@ def make_batches(items):
     ]
 
 
-# --------------------------------------------------
+# ==================================================
 # BUILD STYLISH TAG MESSAGE
-# --------------------------------------------------
+# ==================================================
 
 def build_tag_message(
     batch,
@@ -112,8 +126,10 @@ def build_tag_message(
 ):
     lines = [
         HEADER,
-        f"{WALL} 📢 <b>MEMBER TAG</b> • "
-        f"{batch_number:02d}/{total_batches:02d}",
+        (
+            f"{WALL} 📢 <b>MEMBER TAG</b> • "
+            f"{batch_number:02d}/{total_batches:02d}"
+        ),
         DIVIDER,
     ]
 
@@ -122,18 +138,14 @@ def build_tag_message(
             f"{WALL} {mention(user)}"
         )
 
-    lines.extend(
-        [
-            FOOTER,
-        ]
-    )
+    lines.append(FOOTER)
 
     return "\n".join(lines)
 
 
-# --------------------------------------------------
+# ==================================================
 # TAG EVERY KNOWN HUMAN MEMBER
-# --------------------------------------------------
+# ==================================================
 
 async def tag_everyone(message: Message):
 
@@ -142,11 +154,12 @@ async def tag_everyone(message: Message):
         "supergroup",
     }:
         await message.answer(
-            "⚠️ This command only works inside groups."
+            "⚠️ <b>This command only works inside groups.</b>",
+            parse_mode="HTML",
         )
         return
 
-    # Make sure command sender is tracked.
+    # Save command sender.
     save_user(
         message.chat.id,
         message.from_user,
@@ -156,25 +169,28 @@ async def tag_everyone(message: Message):
         members[message.chat.id].values()
     )
 
-    # Safety: never tag bots.
+    # Extra protection:
+    # Never tag the bot itself.
+    me = await bot.get_me()
+
     user_list = [
         user
         for user in user_list
-        if user["id"] != (await bot.get_me()).id
+        if user["id"] != me.id
     ]
 
     if not user_list:
         await message.answer(
             "⚠️ <b>No members are available to tag yet.</b>\n\n"
             "The bot needs to receive member activity "
-            "before it can create its tag list.",
+            "before it can build its member list.",
             parse_mode="HTML",
         )
         return
 
     batches = make_batches(user_list)
 
-    total = len(batches)
+    total_batches = len(batches)
 
     for number, batch in enumerate(
         batches,
@@ -184,13 +200,13 @@ async def tag_everyone(message: Message):
         text = build_tag_message(
             batch,
             number,
-            total,
+            total_batches,
         )
 
         try:
 
-            # If command is a reply,
-            # first tag message replies to that message.
+            # If the command is a reply,
+            # reply to the original message.
             if (
                 number == 1
                 and message.reply_to_message
@@ -211,20 +227,21 @@ async def tag_everyone(message: Message):
         except Exception as error:
 
             logging.warning(
-                "Could not send tag batch %s: %s",
+                "Failed to send batch %s: %s",
                 number,
                 error,
             )
 
-        if number < total:
+        # Small delay between messages.
+        if number < total_batches:
             await asyncio.sleep(
                 BATCH_DELAY
             )
 
 
-# --------------------------------------------------
-# START
-# --------------------------------------------------
+# ==================================================
+# START COMMAND
+# ==================================================
 
 @dp.message(Command("start"))
 async def start(message: Message):
@@ -239,23 +256,23 @@ async def start(message: Message):
         f"│ /all\n"
         f"│ @all\n"
         f"│\n"
-        f"│ Reply to a message with any tag\n"
-        f"│ command to tag while replying.\n"
+        f"│ Reply to a message with a tag command\n"
+        f"│ to make the tag appear as a reply.\n"
         f"│\n"
         f"╰────────────────────╯",
         parse_mode="HTML",
     )
 
 
-# --------------------------------------------------
-# HELP
-# --------------------------------------------------
+# ==================================================
+# HELP COMMAND
+# ==================================================
 
 @dp.message(Command("help"))
 async def help_command(message: Message):
 
     await message.answer(
-        "╭─「 <b>𝗡𝗘𝗫𝗔 𝗧𝗔𝗚𝗚𝗘𝗥</b> 」─╮\n"
+        "╭─「 <b>𝗛𝗘𝗫𝗔 𝗧𝗔𝗚𝗚𝗘𝗥</b> 」─╮\n"
         "│\n"
         "│ 📢 <b>/tag</b> — Tag members\n"
         "│ 📢 <b>/all</b> — Tag members\n"
@@ -264,8 +281,8 @@ async def help_command(message: Message):
         "│ ↩️ Reply to any message with\n"
         "│ /tag or /all to tag in reply.\n"
         "│\n"
-        "│ 👤 Humans only\n"
-        "│ 🤖 Bots are automatically skipped\n"
+        "│ 👤 Human users only\n"
+        "│ 🤖 Bots are skipped\n"
         "│ 📦 20 members per message\n"
         "│\n"
         "╰────────────────────╯",
@@ -273,9 +290,9 @@ async def help_command(message: Message):
     )
 
 
-# --------------------------------------------------
+# ==================================================
 # /TAG
-# --------------------------------------------------
+# ==================================================
 
 @dp.message(Command("tag"))
 async def tag_command(message: Message):
@@ -283,9 +300,9 @@ async def tag_command(message: Message):
     await tag_everyone(message)
 
 
-# --------------------------------------------------
+# ==================================================
 # /ALL
-# --------------------------------------------------
+# ==================================================
 
 @dp.message(Command("all"))
 async def all_command(message: Message):
@@ -293,9 +310,9 @@ async def all_command(message: Message):
     await tag_everyone(message)
 
 
-# --------------------------------------------------
+# ==================================================
 # @ALL
-# --------------------------------------------------
+# ==================================================
 
 @dp.message(
     F.chat.type.in_({
@@ -314,9 +331,9 @@ async def at_all_command(message: Message):
     await tag_everyone(message)
 
 
-# --------------------------------------------------
+# ==================================================
 # TRACK NORMAL GROUP MESSAGES
-# --------------------------------------------------
+# ==================================================
 
 @dp.message(
     F.chat.type.in_({
@@ -326,12 +343,13 @@ async def at_all_command(message: Message):
 )
 async def track_group_user(message: Message):
 
+    # Track sender.
     save_user(
         message.chat.id,
         message.from_user,
     )
 
-    # Also track people who join through this message.
+    # Track newly joined members.
     if message.new_chat_members:
 
         for user in message.new_chat_members:
@@ -342,9 +360,9 @@ async def track_group_user(message: Message):
             )
 
 
-# --------------------------------------------------
+# ==================================================
 # TRACK JOIN / LEAVE / KICK EVENTS
-# --------------------------------------------------
+# ==================================================
 
 @dp.chat_member()
 async def member_status_update(
@@ -378,9 +396,54 @@ async def member_status_update(
         )
 
 
-# --------------------------------------------------
-# RUN
-# --------------------------------------------------
+# ==================================================
+# HEALTH CHECK SERVER
+# ==================================================
+
+async def health(request):
+    return web.Response(
+        text="Nexa Tagger is online.",
+        status=200,
+    )
+
+
+async def start_web_server():
+
+    app = web.Application()
+
+    app.router.add_get(
+        "/",
+        health,
+    )
+
+    app.router.add_get(
+        "/health",
+        health,
+    )
+
+    runner = web.AppRunner(app)
+
+    await runner.setup()
+
+    site = web.TCPSite(
+        runner,
+        "0.0.0.0",
+        PORT,
+    )
+
+    await site.start()
+
+    logging.info(
+        "Health server running on port %s",
+        PORT,
+    )
+
+    return runner
+
+
+# ==================================================
+# MAIN
+# ==================================================
 
 async def main():
 
@@ -389,11 +452,27 @@ async def main():
         BOT_NAME,
     )
 
-    await dp.start_polling(
-        bot,
-        allowed_updates=dp.resolve_used_update_types(),
-    )
+    # Start Render health server.
+    web_runner = await start_web_server()
 
+    try:
+
+        # Start Telegram polling.
+        await dp.start_polling(
+            bot,
+            allowed_updates=dp.resolve_used_update_types(),
+        )
+
+    finally:
+
+        await web_runner.cleanup()
+
+        await bot.session.close()
+
+
+# ==================================================
+# RUN
+# ==================================================
 
 if __name__ == "__main__":
 
@@ -404,4 +483,4 @@ if __name__ == "__main__":
 
         logging.info(
             "Bot stopped."
-        )
+)
