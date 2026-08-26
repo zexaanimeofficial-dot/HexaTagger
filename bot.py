@@ -187,33 +187,31 @@ async def tag_everyone(message: Message):
             total,
         )
 
-        try:
+                try:
 
-            # If command is a reply,
-            # first tag message replies to that message.
             if number == 1:
-    if message.reply_to_message:
-        # If command is a reply, reply to the original message.
-        await message.reply_to_message.reply(
-            text,
-            parse_mode="HTML",
-            disable_web_page_preview=True,
-        )
-    else:
-        # If command is not a reply, reply to the command itself.
-        await message.reply(
-            text,
-            parse_mode="HTML",
-            disable_web_page_preview=True,
-        )
+                if message.reply_to_message:
+                    # If command is a reply, reply to the original message.
+                    await message.reply_to_message.reply(
+                        text,
+                        parse_mode="HTML",
+                        disable_web_page_preview=True,
+                    )
+                else:
+                    # If command is not a reply, reply to the command itself.
+                    await message.reply(
+                        text,
+                        parse_mode="HTML",
+                        disable_web_page_preview=True,
+                    )
 
-else:
-    # Additional batches are sent normally.
-    await message.answer(
-        text,
-        parse_mode="HTML",
-        disable_web_page_preview=True,
-    )
+            else:
+                # Additional batches are sent normally.
+                await message.answer(
+                    text,
+                    parse_mode="HTML",
+                    disable_web_page_preview=True,
+                )
 
         except Exception as error:
 
